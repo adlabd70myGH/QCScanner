@@ -4,7 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Continuous Barcode Scanner</title>
-    <script src="https://unpkg.com"></script>
+    <!-- FULL CDN URL (using jsDelivr for high reliability) -->
+    <script src="https://jsdelivr.net"></script>
     <style>
         body {
             margin: 0;
@@ -24,6 +25,7 @@
         #reader {
             width: 92vw;
             max-width: 450px;
+            min-height: 250px;
             border-radius: 12px;
             overflow: hidden;
             background: #000;
@@ -47,12 +49,13 @@
             max-width: 450px;
             box-sizing: border-box;
             border-radius: 10px;
-            font-size: 1.2em;
+            font-size: 1.15em;
             font-weight: bold;
             word-break: break-word;
             background: #fff;
             border: 2px solid #ccc;
             color: #333;
+            white-space: pre-line;
         }
         .success { background-color: #d4edda; border-color: #28a745; color: #155724; }
         .warning { background-color: #fff3cd; border-color: #ffc107; color: #856404; }
@@ -78,7 +81,6 @@
         let lastScannedCode = "";
         let lastScanTime = 0;
 
-        // Simple audio feedback using Web Audio API
         function playBeep(isSuccess) {
             try {
                 const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -92,8 +94,15 @@
         }
 
         async function startCamera() {
+            // Check if library loaded properly
+            if (typeof Html5Qrcode === "undefined") {
+                statusBox.textContent = "Error: Scanner library failed to load. Check internet connection.";
+                statusBox.className = "status-box error";
+                return;
+            }
+
             startBtn.style.display = "none";
-            statusBox.textContent = "Starting rear camera...";
+            statusBox.textContent = "Requesting camera access...";
             statusBox.className = "status-box";
 
             html5QrCode = new Html5Qrcode("reader");
@@ -101,33 +110,48 @@
             const config = {
                 fps: 10,
                 qrbox: (viewfinderWidth, viewfinderHeight) => {
-                    // Wide rectangular scan zone ideal for 1D barcodes & QR codes
                     return {
-                        width: Math.floor(viewfinderWidth * 0.85),
-                        height: Math.floor(viewfinderHeight * 0.45)
+                        width: Math.max(200, Math.floor(viewfinderWidth * 0.85)),
+                        height: Math.max(120, Math.floor(viewfinderHeight * 0.45))
                     };
                 }
             };
 
             try {
+                // Method 1: Try rear camera directly
                 await html5QrCode.start(
                     { facingMode: "environment" },
                     config,
                     onScanSuccess,
-                    () => {} // Ignore continuous frame misses
+                    () => {}
                 );
                 statusBox.textContent = "Ready — Point camera at barcode";
-            } catch (err) {
-                statusBox.textContent = "Camera Error: " + err;
-                statusBox.className = "status-box error";
-                startBtn.style.display = "inline-block";
+            } catch (err1) {
+                try {
+                    // Method 2: Fallback to enumerating available cameras and picking the last (usually rear) camera
+                    const devices = await Html5Qrcode.getCameras();
+                    if (devices && devices.length > 0) {
+                        const rearCamera = devices[devices.length - 1];
+                        await html5QrCode.start(
+                            rearCamera.id,
+                            config,
+                            onScanSuccess,
+                            () => {}
+                        );
+                        statusBox.textContent = "Ready — Point camera at barcode";
+                    } else {
+                        throw new Error("No cameras found on this device.");
+                    }
+                } catch (err2) {
+                    statusBox.textContent = "Camera Error: " + (err2.message || err2);
+                    statusBox.className = "status-box error";
+                    startBtn.style.display = "inline-block";
+                }
             }
         }
 
         async function onScanSuccess(decodedText) {
             const now = Date.now();
-
-            // Prevent double-scanning while saving OR re-scanning the exact same item within 4 seconds
             if (isProcessing) return;
             if (decodedText === lastScannedCode && (now - lastScanTime) < 4000) return;
 
@@ -139,7 +163,6 @@
             statusBox.className = "status-box warning";
 
             try {
-                // Note: text/plain avoids CORS preflight OPTIONS requests in Google Apps Script
                 const response = await fetch(WEB_APP_URL, {
                     method: "POST",
                     headers: { "Content-Type": "text/plain;charset=utf-8" },
@@ -150,14 +173,12 @@
                 statusBox.textContent = result.message;
                 statusBox.className = `status-box ${result.status}`;
                 playBeep(result.status === "success");
-
             } catch (err) {
                 statusBox.textContent = "Network/Script Error: " + err.message;
                 statusBox.className = "status-box error";
                 playBeep(false);
             }
 
-            // Keep message visible for 2 seconds, then automatically allow the next scan
             setTimeout(() => {
                 isProcessing = false;
                 statusBox.textContent = "Ready for next barcode...";
