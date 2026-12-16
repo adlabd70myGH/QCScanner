@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Continuous Barcode Scanner</title>
-    <!-- FULL CDN URL (using jsDelivr for high reliability) -->
+    <!-- Uses your local library file in GitHub -->
     <script src="html5-qrcode.min.js"></script>
     <style>
         body {
@@ -21,6 +21,31 @@
             font-size: 1.5em;
             margin: 10px 0 16px;
             color: #222;
+        }
+        .date-container {
+            margin-bottom: 16px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 92vw;
+            max-width: 450px;
+        }
+        .date-container label {
+            font-size: 1em;
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 6px;
+        }
+        #scanDate {
+            padding: 12px 16px;
+            font-size: 1.15em;
+            border: 2px solid #ccc;
+            border-radius: 10px;
+            width: 100%;
+            max-width: 260px;
+            box-sizing: border-box;
+            text-align: center;
+            background-color: #fff;
         }
         #reader {
             width: 92vw;
@@ -65,10 +90,17 @@
 <body>
 
     <h1>Continuous Barcode Scanner</h1>
+
+    <!-- Date Input Above Start Button -->
+    <div class="date-container">
+        <label for="scanDate">Select Date:</label>
+        <input type="date" id="scanDate" required>
+    </div>
+
     <button id="startBtn" onclick="startCamera()">▶ Start Continuous Camera</button>
 
     <div id="reader"></div>
-    <div id="statusBox" class="status-box">Tap Start to activate camera</div>
+    <div id="statusBox" class="status-box">Select date and tap Start to activate camera</div>
 
     <script>
         // PASTE YOUR GOOGLE APPS SCRIPT WEB APP URL BELOW
@@ -76,10 +108,18 @@
 
         const statusBox = document.getElementById("statusBox");
         const startBtn = document.getElementById("startBtn");
+        const scanDateInput = document.getElementById("scanDate");
         let html5QrCode = null;
         let isProcessing = false;
         let lastScannedCode = "";
         let lastScanTime = 0;
+
+        // Default the date input to today's local date (YYYY-MM-DD)
+        const today = new Date();
+        const yyyy = today.getFullYear();
+        const mm = String(today.getMonth() + 1).padStart(2, '0');
+        const dd = String(today.getDate()).padStart(2, '0');
+        scanDateInput.value = `${yyyy}-${mm}-${dd}`;
 
         function playBeep(isSuccess) {
             try {
@@ -94,9 +134,14 @@
         }
 
         async function startCamera() {
-            // Check if library loaded properly
+            if (!scanDateInput.value) {
+                statusBox.textContent = "Please select a date before starting the camera.";
+                statusBox.className = "status-box warning";
+                return;
+            }
+
             if (typeof Html5Qrcode === "undefined") {
-                statusBox.textContent = "Error: Scanner library failed to load. Check internet connection.";
+                statusBox.textContent = "Error: Scanner library failed to load. Check html5-qrcode.min.js.";
                 statusBox.className = "status-box error";
                 return;
             }
@@ -118,7 +163,6 @@
             };
 
             try {
-                // Method 1: Try rear camera directly
                 await html5QrCode.start(
                     { facingMode: "environment" },
                     config,
@@ -128,7 +172,6 @@
                 statusBox.textContent = "Ready — Point camera at barcode";
             } catch (err1) {
                 try {
-                    // Method 2: Fallback to enumerating available cameras and picking the last (usually rear) camera
                     const devices = await Html5Qrcode.getCameras();
                     if (devices && devices.length > 0) {
                         const rearCamera = devices[devices.length - 1];
@@ -155,6 +198,13 @@
             if (isProcessing) return;
             if (decodedText === lastScannedCode && (now - lastScanTime) < 4000) return;
 
+            const selectedDate = scanDateInput.value;
+            if (!selectedDate) {
+                statusBox.textContent = "Please select a date first!";
+                statusBox.className = "status-box warning";
+                return;
+            }
+
             isProcessing = true;
             lastScannedCode = decodedText;
             lastScanTime = now;
@@ -166,7 +216,10 @@
                 const response = await fetch(WEB_APP_URL, {
                     method: "POST",
                     headers: { "Content-Type": "text/plain;charset=utf-8" },
-                    body: JSON.stringify({ barcode: decodedText })
+                    body: JSON.stringify({ 
+                        barcode: decodedText,
+                        scanDate: selectedDate
+                    })
                 });
 
                 const result = await response.json();
@@ -185,6 +238,9 @@
                 statusBox.className = "status-box";
             }, 2000);
         }
+    </script>
+</body>
+</html>
     </script>
 </body>
 </html>
