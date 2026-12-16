@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Continuous Barcode Scanner</title>
+    <script src="https://unpkg.com"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            font-family: Arial, sans-serif;
+            text-align: center;
+            background-color: #f4f6f8;
+        }
+        h1 {
+            font-size: 1.5em;
+            margin: 10px 0 16px;
+            color: #222;
+        }
+        #reader {
+            width: 92vw;
+            max-width: 450px;
+            border-radius: 12px;
+            overflow: hidden;
+            background: #000;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+        #startBtn {
+            padding: 16px 32px;
+            font-size: 1.2em;
+            font-weight: bold;
+            color: #fff;
+            background-color: #007bff;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            margin-bottom: 16px;
+        }
+        .status-box {
+            margin-top: 16px;
+            padding: 18px;
+            width: 92vw;
+            max-width: 450px;
+            box-sizing: border-box;
+            border-radius: 10px;
+            font-size: 1.2em;
+            font-weight: bold;
+            word-break: break-word;
+            background: #fff;
+            border: 2px solid #ccc;
+            color: #333;
+        }
+        .success { background-color: #d4edda; border-color: #28a745; color: #155724; }
+        .warning { background-color: #fff3cd; border-color: #ffc107; color: #856404; }
+        .error   { background-color: #f8d7da; border-color: #dc3545; color: #721c24; }
+    </style>
+</head>
+<body>
+
+    <h1>Continuous Barcode Scanner</h1>
+    <button id="startBtn" onclick="startCamera()">▶ Start Continuous Camera</button>
+
+    <div id="reader"></div>
+    <div id="statusBox" class="status-box">Tap Start to activate camera</div>
+
+    <script>
+        // PASTE YOUR GOOGLE APPS SCRIPT WEB APP URL BELOW
+        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwSnQomtvMADHM3Q277FA3_fRNfRm20fxL6qlDteM6w9JHfUZH5cUmiOG7wXifxt8O11A/exec";
+
+        const statusBox = document.getElementById("statusBox");
+        const startBtn = document.getElementById("startBtn");
+        let html5QrCode = null;
+        let isProcessing = false;
+        let lastScannedCode = "";
+        let lastScanTime = 0;
+
+        // Simple audio feedback using Web Audio API
+        function playBeep(isSuccess) {
+            try {
+                const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = ctx.createOscillator();
+                osc.type = isSuccess ? "sine" : "sawtooth";
+                osc.frequency.setValueAtTime(isSuccess ? 880 : 220, ctx.currentTime);
+                osc.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + (isSuccess ? 0.15 : 0.35));
+            } catch (e) {}
+        }
+
+        async function startCamera() {
+            startBtn.style.display = "none";
+            statusBox.textContent = "Starting rear camera...";
+            statusBox.className = "status-box";
+
+            html5QrCode = new Html5Qrcode("reader");
+
+            const config = {
+                fps: 10,
+                qrbox: (viewfinderWidth, viewfinderHeight) => {
+                    // Wide rectangular scan zone ideal for 1D barcodes & QR codes
+                    return {
+                        width: Math.floor(viewfinderWidth * 0.85),
+                        height: Math.floor(viewfinderHeight * 0.45)
+                    };
+                }
+            };
+
+            try {
+                await html5QrCode.start(
+                    { facingMode: "environment" },
+                    config,
+                    onScanSuccess,
+                    () => {} // Ignore continuous frame misses
+                );
+                statusBox.textContent = "Ready — Point camera at barcode";
+            } catch (err) {
+                statusBox.textContent = "Camera Error: " + err;
+                statusBox.className = "status-box error";
+                startBtn.style.display = "inline-block";
+            }
+        }
+
+        async function onScanSuccess(decodedText) {
+            const now = Date.now();
+
+            // Prevent double-scanning while saving OR re-scanning the exact same item within 4 seconds
+            if (isProcessing) return;
+            if (decodedText === lastScannedCode && (now - lastScanTime) < 4000) return;
+
+            isProcessing = true;
+            lastScannedCode = decodedText;
+            lastScanTime = now;
+
+            statusBox.textContent = `Scanned: ${decodedText}\nChecking & saving...`;
+            statusBox.className = "status-box warning";
+
+            try {
+                // Note: text/plain avoids CORS preflight OPTIONS requests in Google Apps Script
+                const response = await fetch(WEB_APP_URL, {
+                    method: "POST",
+                    headers: { "Content-Type": "text/plain;charset=utf-8" },
+                    body: JSON.stringify({ barcode: decodedText })
+                });
+
+                const result = await response.json();
+                statusBox.textContent = result.message;
+                statusBox.className = `status-box ${result.status}`;
+                playBeep(result.status === "success");
+
+            } catch (err) {
+                statusBox.textContent = "Network/Script Error: " + err.message;
+                statusBox.className = "status-box error";
+                playBeep(false);
+            }
+
+            // Keep message visible for 2 seconds, then automatically allow the next scan
+            setTimeout(() => {
+                isProcessing = false;
+                statusBox.textContent = "Ready for next barcode...";
+                statusBox.className = "status-box";
+            }, 2000);
+        }
+    </script>
+</body>
+</html>
